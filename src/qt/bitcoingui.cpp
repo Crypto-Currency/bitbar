@@ -353,6 +353,7 @@ void BitcoinGUI::createMenuBar()
 #ifdef Q_OS_MAC
     // Create a decoupled menu bar on Mac which stays even if the window is closed
     appMenuBar = new QMenuBar();
+    setMenuBar(appMenuBar);
 #else
     // Get the main window's menu bar on other platforms
     appMenuBar = menuBar();
