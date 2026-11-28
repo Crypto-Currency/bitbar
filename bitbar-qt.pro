@@ -1,6 +1,6 @@
 TEMPLATE = app
 TARGET = bitbar-qt
-VERSION = 0.8.2.1
+VERSION = 0.8.2.2
 
 INCLUDEPATH += src src/json src/qt
 

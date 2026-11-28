@@ -90,12 +90,12 @@ bool CDBEnv::Open(boost::filesystem::path pathEnv_)
     dbenv.set_cachesize(nDbCache / 1024, (nDbCache % 1024)*1048576, 1);
 // FIX: Expand log buffer to 8MB and max log size to 100MB 
     // This allows large block bursts to stay entirely in RAM before disk writing
-    dbenv.set_lg_bsize(8388608);   // 8 MB (Changed from 1048576)
-    dbenv.set_lg_max(104857600);   // 100 MB (Changed from 10485760)
+    dbenv.set_lg_bsize(16777216);   // 16 MB (Changed from 1048576)
+    dbenv.set_lg_max(16777216);   // 64 MB (Changed from 10485760)
 
    // FIX: Explode max locks to prevent 0.6.x/0.7.x deadlock loops on modern Testnet blocks
-    dbenv.set_lk_max_locks(300000);   // Changed from 10000
-    dbenv.set_lk_max_objects(300000); // Changed from 10000
+    dbenv.set_lk_max_locks(100000);   // Changed from 10000
+    dbenv.set_lk_max_objects(100000); // Changed from 10000
 
    // OPTIONAL: Automatically detect and resolve internal deadlocks inline
     dbenv.set_lk_detect(DB_LOCK_MINWRITE); 
@@ -850,117 +850,123 @@ bool CTxDB::LoadBlockIndex()
 
 bool CTxDB::LoadBlockIndexGuts()
 {
-    string mess="loading block index ";
-    uiInterface.InitMessage(_(mess.c_str()));
+  string mess="loading block index ";
+  uiInterface.InitMessage(_(mess.c_str()));
 
-    // Get database cursor
-    Dbc* pcursor = GetCursor();
-    if (!pcursor)
-        return false;
+  // Get database cursor
+  Dbc* pcursor = GetCursor();
+  if (!pcursor)
+    return false;
 
-    // Load mapBlockIndex
-    unsigned int fFlags = DB_SET_RANGE;
+  // Load mapBlockIndex
+  unsigned int fFlags = DB_SET_RANGE;
 
-    unsigned int tempcount=0;
-    unsigned int steptemp=0;
-    string tempmess;
+  unsigned int tempcount=0;
+  unsigned int steptemp=0;
+  string tempmess;
 
-    double ccc = 0;
-    double cnt = 0;
-    int oldProgress = -1;
-    cnt = (double)boost::filesystem::file_size(GetDataDir() / "blkindex.dat") / 432.0;
+  double ccc = 0;
+  double cnt = 0;
+  int oldProgress = -1;
+  cnt = (double)boost::filesystem::file_size(GetDataDir() / "blkindex.dat") / 432.0;
 
-    for(;;)
+  for(;;)
+  {
+    // Read next record
+    CDataStream ssKey(SER_DISK, CLIENT_VERSION);
+    if (fFlags == DB_SET_RANGE)
+      ssKey << make_pair(string("blockindex"), uint256(0));
+    CDataStream ssValue(SER_DISK, CLIENT_VERSION);
+    int ret = ReadAtCursor(pcursor, ssKey, ssValue, fFlags);
+    fFlags = DB_NEXT;
+    if (ret == DB_NOTFOUND)
+      break;
+    else if (ret != 0)
+      return false;
+
+    // Unserialize
+
+    try
     {
-        // Read next record
-        CDataStream ssKey(SER_DISK, CLIENT_VERSION);
-        if (fFlags == DB_SET_RANGE)
-            ssKey << make_pair(string("blockindex"), uint256(0));
-        CDataStream ssValue(SER_DISK, CLIENT_VERSION);
-        int ret = ReadAtCursor(pcursor, ssKey, ssValue, fFlags);
-        fFlags = DB_NEXT;
-        if (ret == DB_NOTFOUND)
-            break;
-        else if (ret != 0)
-            return false;
+      string strType;
+      ssKey >> strType;
+      if (strType == "blockindex" && !fRequestShutdown)
+      {
+        uint256 hashBlock;
+        ssKey >> hashBlock;
 
-        // Unserialize
+        CDiskBlockIndex diskindex;
+        ssValue >> diskindex;
 
-        try {
-        string strType;
-        ssKey >> strType;
-        if (strType == "blockindex" && !fRequestShutdown)
+
+
+        // Construct block index object
+        CBlockIndex* pindexNew = InsertBlockIndex(hashBlock);
+        pindexNew->pprev          = InsertBlockIndex(diskindex.hashPrev);
+        pindexNew->pnext          = InsertBlockIndex(diskindex.hashNext);
+        pindexNew->nFile          = diskindex.nFile;
+        pindexNew->nBlockPos      = diskindex.nBlockPos;
+        pindexNew->nHeight        = diskindex.nHeight;
+        pindexNew->nMint          = diskindex.nMint;
+        pindexNew->nMoneySupply   = diskindex.nMoneySupply;
+        pindexNew->nFlags         = diskindex.nFlags;
+        pindexNew->nStakeModifier = diskindex.nStakeModifier;
+        pindexNew->prevoutStake   = diskindex.prevoutStake;
+        pindexNew->nStakeTime     = diskindex.nStakeTime;
+        pindexNew->hashProofOfStake = diskindex.hashProofOfStake;
+        pindexNew->nVersion       = diskindex.nVersion;
+        pindexNew->hashMerkleRoot = diskindex.hashMerkleRoot;
+        pindexNew->nTime          = diskindex.nTime;
+        pindexNew->nBits          = diskindex.nBits;
+        pindexNew->nNonce         = diskindex.nNonce;
+
+        ccc++;
+        tempcount++;
+        if (tempcount >= 1000)
         {
-            CDiskBlockIndex diskindex;
-            ssValue >> diskindex;
-
-            // Construct block index object
-            CBlockIndex* pindexNew = InsertBlockIndex(diskindex.GetBlockHash());
-            pindexNew->pprev          = InsertBlockIndex(diskindex.hashPrev);
-            pindexNew->pnext          = InsertBlockIndex(diskindex.hashNext);
-            pindexNew->nFile          = diskindex.nFile;
-            pindexNew->nBlockPos      = diskindex.nBlockPos;
-            pindexNew->nHeight        = diskindex.nHeight;
-            pindexNew->nMint          = diskindex.nMint;
-            pindexNew->nMoneySupply   = diskindex.nMoneySupply;
-            pindexNew->nFlags         = diskindex.nFlags;
-            pindexNew->nStakeModifier = diskindex.nStakeModifier;
-            pindexNew->prevoutStake   = diskindex.prevoutStake;
-            pindexNew->nStakeTime     = diskindex.nStakeTime;
-            pindexNew->hashProofOfStake = diskindex.hashProofOfStake;
-            pindexNew->nVersion       = diskindex.nVersion;
-            pindexNew->hashMerkleRoot = diskindex.hashMerkleRoot;
-            pindexNew->nTime          = diskindex.nTime;
-            pindexNew->nBits          = diskindex.nBits;
-            pindexNew->nNonce         = diskindex.nNonce;
-
-            ccc++;
-//            tempcount ++;
-//            if(tempcount>=1000)
-//            {
-              int progress = (ccc / cnt) * 100;
-              if (progress > 100)
-              {
-                progress = 100;
-              }
-              if (progress != oldProgress)
-              {
-                loadProgress = progress;        // store for global use
-                oldProgress = progress;
-//              }
-
-              sprintf(pString, _("loading blockchain  (%d\%)").c_str(),progress);
-              uiInterface.InitMessage(pString);
-              tempcount=0;
-              }
-
-            // Watch for genesis block
-            if (pindexGenesisBlock == NULL && diskindex.GetBlockHash() == hashGenesisBlock)
-                pindexGenesisBlock = pindexNew;
-
-            if (!pindexNew->CheckIndex())
-                return error("LoadBlockIndex() : CheckIndex failed at %d", pindexNew->nHeight);
-
-            // ppcoin: build setStakeSeen
-            if (pindexNew->IsProofOfStake())
-                setStakeSeen.insert(make_pair(pindexNew->prevoutStake, pindexNew->nStakeTime));
+          tempcount = 0;
+          int progress = (ccc / cnt) * 100;
+          if (progress > 100)
+          {
+            progress = 100;
+          }
+          if (progress != oldProgress)
+          {
+            loadProgress = progress;        // store for global use
+            oldProgress = progress;
+            sprintf(pString, _("loading blockchain  (%d%%)").c_str(), progress);
+            uiInterface.InitMessage(pString);
+          }
         }
-        else
-        {
-            break; // if shutdown requested or finished loading block index
-        }
-        }    // try
-        catch (std::exception &e) {
-            return error("%s() : deserialize error", __PRETTY_FUNCTION__);
-        }
+        
+        // Watch for genesis block (use hashBlock from ssKey, NOT diskindex.GetBlockHash()!)
+        if (pindexGenesisBlock == NULL && hashBlock == hashGenesisBlock)
+          pindexGenesisBlock = pindexNew;
+
+        if (!pindexNew->CheckIndex())
+          return error("LoadBlockIndex() : CheckIndex failed at %d", pindexNew->nHeight);
+
+        // ppcoin: build setStakeSeen
+        if (pindexNew->IsProofOfStake())
+          setStakeSeen.insert(make_pair(pindexNew->prevoutStake, pindexNew->nStakeTime));
+      }
+      else
+      {
+        break; // if shutdown requested or finished loading block index
+      }
+    }    // try
+    catch (std::exception &e)
+    {
+      return error("%s() : deserialize error", __PRETTY_FUNCTION__);
     }
-    pcursor->close();
+  }
+  pcursor->close();
 
-    steptemp=steptemp*1000 +tempcount;
-    tempmess=mess+ boost::to_string(steptemp);
-    uiInterface.InitMessage(_(tempmess.c_str()));
+  steptemp=steptemp*1000 +tempcount;
+  tempmess=mess+ boost::to_string(steptemp);
+  uiInterface.InitMessage(_(tempmess.c_str()));
 
-    return true;
+  return true;
 }
 
 
