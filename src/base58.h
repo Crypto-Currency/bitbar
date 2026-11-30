@@ -238,12 +238,22 @@ public:
         return SetString(str.c_str());
     }
 
+//    std::string ToString() const
+//    {
+//        std::vector<unsigned char> vch(1, nVersion);
+//        vch.insert(vch.end(), vchData.begin(), vchData.end());
+//        return EncodeBase58Check(vch);
+//    }
     std::string ToString() const
     {
-        std::vector<unsigned char> vch(1, nVersion);
+      std::vector<unsigned char> vch;
+      vch.reserve(1 + vchData.size());
+      vch.push_back(nVersion);
+      if (!vchData.empty())
         vch.insert(vch.end(), vchData.begin(), vchData.end());
-        return EncodeBase58Check(vch);
+      return EncodeBase58Check(vch);
     }
+
 
     int CompareTo(const CBase58Data& b58) const
     {
